@@ -60,16 +60,12 @@ class MainActivity : Activity() {
     }
 
     private fun launchSettings(device: BluetoothDevice) {
-        // Works on stock/AOSP-based Settings (Pixel and many others); falls back to the
-        // general Bluetooth settings list on phones whose Settings app doesn't support it (common on OEM skins).
-        val direct = Intent("com.android.settings.BLUETOOTH_DEVICE_DETAIL_SETTINGS").apply {
-            putExtra("device_address", device.address)
-            setPackage("com.android.settings")
-        }
-        val target = if (direct.resolveActivity(packageManager) != null) direct else Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-        startActivity(target)
-        if (target.action == Settings.ACTION_BLUETOOTH_SETTINGS) {
-            Toast.makeText(this, "Find \"${device.name ?: device.address}\" in the list and tap it.", Toast.LENGTH_LONG).show()
-        }
+        // A direct "jump to this device" intent exists on stock/AOSP Settings, but MIUI and
+        // some other OEM skins strip the extras that carry the device address before the
+        // Settings app ever sees them — the screen opens with a null address and crashes.
+        // The general Bluetooth settings list takes no such extras, so it can't be stripped
+        // into a bad state: it's slower by one tap, but it works everywhere, every time.
+        startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        Toast.makeText(this, "Find \"${device.name ?: device.address}\" in the list and tap it.", Toast.LENGTH_LONG).show()
     }
 }
