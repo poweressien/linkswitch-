@@ -37,3 +37,4 @@ around it from inside the app alone.
 v0.2: dropped Shizuku, now just the one adb command. Profile-selection logic
 is unit-tested; the full app has not yet been compiled or run on a device.
 # linkswitch-
+# linkswitch-
