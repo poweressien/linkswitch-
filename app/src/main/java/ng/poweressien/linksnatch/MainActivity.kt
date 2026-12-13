@@ -6,15 +6,13 @@ import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothProfile
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.*
-import org.lsposed.hiddenapibypass.HiddenApiBypass
-
-private const val PRIVILEGED_PERM = "android.permission.BLUETOOTH_PRIVILEGED"
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -24,11 +22,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        if (Build.VERSION.SDK_INT >= 28) runCatching { HiddenApiBypass.addHiddenApiExemptions("") }
         bt = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
 
         status = TextView(this).apply { textSize = 16f; setPadding(32, 32, 32, 16) }
-        list = ListView(this).apply { setOnItemClickListener { _, _, i, _ -> confirm(devices[i]) } }
+        list = ListView(this).apply { setOnItemClickListener { _, _, i, _ -> openSettingsFor(devices[i]) } }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(status)
@@ -46,50 +43,33 @@ class MainActivity : Activity() {
         Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     private fun refresh() {
-        val privileged = checkSelfPermission(PRIVILEGED_PERM) == PackageManager.PERMISSION_GRANTED
-        status.text = when {
-            !hasConnectPerm() -> "Needs Bluetooth permission (check the system prompt, or Settings)."
-            !privileged -> "Needs the one-time adb command from a PC first — see README. Reopen the app after running it."
-            devices.isEmpty() -> "No paired devices found. Pair the device in Settings first, then come back."
-            else -> "Ready. Tap a device to grab it."
-        }
-        if (hasConnectPerm()) {
-            devices = runCatching { bt.bondedDevices.toList() }.getOrElse { emptyList() }
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1,
-                devices.map { "${it.name ?: "(unnamed)"}\n${it.address}" })
-        }
+        if (!hasConnectPerm()) { status.text = "Needs Bluetooth permission (check the system prompt, or Settings)."; return }
+        devices = runCatching { bt.bondedDevices.toList() }.getOrElse { emptyList() }
+        status.text = if (devices.isEmpty()) "No paired devices found. Pair one in Settings first." else "Tap a device to grab it."
+        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1,
+            devices.map { DeviceDisplay.line(it.name, it.address) })
     }
 
-    private fun confirm(device: BluetoothDevice) {
+    private fun openSettingsFor(device: BluetoothDevice) {
         AlertDialog.Builder(this)
             .setTitle("Grab \"${device.name ?: device.address}\"?")
-            .setMessage("Disconnects whatever phone it's on now, connects it to this one instead.")
+            .setMessage("Opens Bluetooth settings for this device. Tap Connect there — that switches it over, even if another phone has it right now.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Grab it") { _, _ -> grab(device) }
+            .setPositiveButton("Open settings") { _, _ -> launchSettings(device) }
             .show()
     }
 
-    private fun grab(device: BluetoothDevice) {
-        if (checkSelfPermission(PRIVILEGED_PERM) != PackageManager.PERMISSION_GRANTED) { toast("Run the one-time adb command first — see README."); return }
-        val uuids = device.uuids?.map { it.toString() } ?: emptyList()
-        ProfilePick.fromUuids(uuids).forEach { p ->
-            val id = when (p) {
-                Profile.A2DP -> BluetoothProfile.A2DP
-                Profile.HEADSET -> BluetoothProfile.HEADSET
-                Profile.HID -> BluetoothProfile.HID_HOST
-            }
-            bt.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
-                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                    val ok = runCatching {
-                        proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, device) as Boolean
-                    }.getOrDefault(false)
-                    runOnUiThread { toast("${p.name}: ${if (ok) "requested" else "not supported on this profile"}") }
-                    runCatching { bt.closeProfileProxy(profile, proxy) }
-                }
-                override fun onServiceDisconnected(profile: Int) {}
-            }, id)
+    private fun launchSettings(device: BluetoothDevice) {
+        // Works on stock/AOSP-based Settings (Pixel and many others); falls back to the
+        // general Bluetooth settings list on phones whose Settings app doesn't support it (common on OEM skins).
+        val direct = Intent("com.android.settings.BLUETOOTH_DEVICE_DETAIL_SETTINGS").apply {
+            putExtra("device_address", device.address)
+            setPackage("com.android.settings")
+        }
+        val target = if (direct.resolveActivity(packageManager) != null) direct else Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+        startActivity(target)
+        if (target.action == Settings.ACTION_BLUETOOTH_SETTINGS) {
+            Toast.makeText(this, "Find \"${device.name ?: device.address}\" in the list and tap it.", Toast.LENGTH_LONG).show()
         }
     }
-
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 }
